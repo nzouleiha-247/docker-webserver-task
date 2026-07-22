@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Beacon — containerized web server</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <div class="scanline"></div>
+
+  <header class="topbar">
+    <div class="prompt">
+      <span class="prompt-user">root@<span id="hostname">container</span></span><span class="prompt-sep">:~$</span>
+      <span class="prompt-cmd">docker run --rm -p 3000:3000 beacon</span>
+      <span class="cursor"></span>
+    </div>
+    <div class="badge" id="statusBadge">
+      <span class="dot"></span> ONLINE
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-text">
+        <p class="eyebrow">// live container telemetry</p>
+        <h1>Beacon</h1>
+        <p class="tagline">A small web server, deliberately easy to watch. Built to prove one thing: this container is alive, and you can see it breathing.</p>
+      </div>
+
+      <div class="pulse-panel" aria-label="live health pulse">
+        <svg id="pulseSvg" viewBox="0 0 600 120" preserveAspectRatio="none">
+          <line x1="0" y1="60" x2="600" y2="60" class="pulse-grid" />
+          <polyline id="pulseLine" points="" />
+        </svg>
+        <div class="pulse-label">
+          <span class="pulse-title">HEALTHCHECK</span>
+          <span class="pulse-sub">GET /health — every 30s, curl-based, 3 retries</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="readouts">
+      <div class="card">
+        <span class="card-label">uptime</span>
+        <span class="card-value" id="uptime">00:00:00</span>
+      </div>
+      <div class="card">
+        <span class="card-label">requests served</span>
+        <span class="card-value" id="requests">0</span>
+      </div>
+      <div class="card">
+        <span class="card-label">memory (rss)</span>
+        <span class="card-value" id="memory">— MB</span>
+      </div>
+      <div class="card">
+        <span class="card-label">process id</span>
+        <span class="card-value" id="pid">—</span>
+      </div>
+    </section>
+
+    <section class="runbook">
+      <h2>Container lifecycle runbook</h2>
+      <p class="runbook-intro">Commands used to build, run, inspect, and retire this container — the operational vocabulary this task exists to teach.</p>
+
+      <div class="runbook-grid">
+        <div class="run-step">
+          <span class="run-tag">build</span>
+          <code>docker build -t beacon:latest .</code>
+          <p>Builds the image from the multi-stage Dockerfile, keeping the runtime layer lean.</p>
+        </div>
+        <div class="run-step">
+          <span class="run-tag">run</span>
+          <code>docker compose up -d --build</code>
+          <p>Starts the app and its reverse proxy, detached, with health checks enabled.</p>
+        </div>
+        <div class="run-step">
+          <span class="run-tag">inspect</span>
+          <code>docker ps --filter health=healthy</code>
+          <p>Confirms the container has passed its HEALTHCHECK, not just that it's running.</p>
+        </div>
+        <div class="run-step">
+          <span class="run-tag">logs</span>
+          <code>docker logs -f --tail 100 beacon-app</code>
+          <p>Tails recent output — first stop when something looks wrong.</p>
+        </div>
+        <div class="run-step">
+          <span class="run-tag">exec</span>
+          <code>docker exec -it beacon-app sh</code>
+          <p>Drops into the running container for live troubleshooting.</p>
+        </div>
+        <div class="run-step">
+          <span class="run-tag">stop</span>
+          <code>docker compose down</code>
+          <p>Sends SIGTERM, lets the app shut down gracefully, then removes the containers.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>beacon-web-server · docker + node + nginx</span>
+      <span id="clock"></span>
+    </footer>
+  </main>
+
+<script>
+  const pulseLine = document.getElementById('pulseLine');
+  const W = 600, H = 120, MID = 60;
+  let points = Array.from({length: 60}, () => MID);
+  let tick = 0;
+
+  function drawPulse(beat) {
+    points.shift();
+    points.push(beat ? MID : MID); // baseline; spike injected below
+    const step = W / (points.length - 1);
+    const str = points.map((y, i) => `${(i*step).toFixed(1)},${y.toFixed(1)}`).join(' ');
+    pulseLine.setAttribute('points', str);
+  }
+
+  function injectHeartbeat() {
+    // classic ECG-style spike shape spread across a few frames
+    const spike = [MID, MID-6, MID+30, MID-40, MID+10, MID-4, MID];
+    let i = 0;
+    const interval = setInterval(() => {
+      points.shift();
+      points.push(spike[i] ?? MID);
+      const step = W / (points.length - 1);
+      pulseLine.setAttribute('points', points.map((y, idx) => `${(idx*step).toFixed(1)},${y.toFixed(1)}`).join(' '));
+      i++;
+      if (i >= spike.length) clearInterval(interval);
+    }, 45);
+  }
+  setInterval(injectHeartbeat, 2200);
+  injectHeartbeat();
+
+  function fmtUptime(s) {
+    const h = String(Math.floor(s/3600)).padStart(2,'0');
+    const m = String(Math.floor((s%3600)/60)).padStart(2,'0');
+    const sec = String(Math.floor(s%60)).padStart(2,'0');
+    return `${h}:${m}:${sec}`;
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      document.getElementById('hostname').textContent = data.hostname;
+      document.getElementById('uptime').textContent = fmtUptime(data.uptimeSeconds);
+      document.getElementById('requests').textContent = data.requestCount;
+      document.getElementById('memory').textContent = `${data.memory.rssMB} MB`;
+      document.getElementById('pid').textContent = data.pid;
+      document.getElementById('statusBadge').classList.remove('offline');
+    } catch (e) {
+      document.getElementById('statusBadge').classList.add('offline');
+      document.querySelector('#statusBadge').innerHTML = '<span class="dot"></span> UNREACHABLE';
+    }
+  }
+  poll();
+  setInterval(poll, 3000);
+
+  function tickClock() {
+    document.getElementById('clock').textContent = new Date().toISOString().split('.')[0].replace('T', ' ') + 'Z';
+  }
+  tickClock();
+  setInterval(tickClock, 1000);
+</script>
+</body>
+</html>
